@@ -1,25 +1,123 @@
-# Starts MySQL and Zipkin with one command:   docker compose up -d
-# Stop them:                                   docker compose down
+# Runs the WHOLE project with one command:
+#     docker compose up -d --build
+# Open:  http://localhost:3000   (frontend)
+#        http://localhost:8761   (Eureka)   http://localhost:1111 (Admin)   http://localhost:9411 (Zipkin)
+# Stop:  docker compose down
 #
-# If MySQL is already installed on your laptop (port 3306), remove the "mysql" service below
-# and set DB_USERNAME / DB_PASSWORD (or edit application.yml) to your own MySQL login.
+# Nothing needs to be installed except Docker Desktop.
+# Stop the services in STS first, because they use the same ports.
+
+x-java-service: &java-service
+  restart: on-failure
+  environment: &common-env
+    JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m"
+    EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://service-registry:8761/eureka/
+    EUREKA_INSTANCE_PREFERIPADDRESS: "true"
+    SPRING_BOOT_ADMIN_CLIENT_URL: http://admin-server:1111
+    SPRING_BOOT_ADMIN_CLIENT_INSTANCE_SERVICEHOSTTYPE: IP
+    MANAGEMENT_ZIPKIN_TRACING_ENDPOINT: http://zipkin:9411/api/v2/spans
+    DB_USERNAME: root
+    DB_PASSWORD: root
 
 services:
+
+  # ---------------- Infrastructure ----------------
   mysql:
     image: mysql:8.0
     container_name: hospital-mysql
     environment:
       MYSQL_ROOT_PASSWORD: root
-    ports:
-      - "3306:3306"
+    # No port published: your own MySQL can keep using 3306 on your laptop.
     volumes:
       - hospital-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
   zipkin:
     image: openzipkin/zipkin
     container_name: hospital-zipkin
     ports:
       - "9411:9411"
+
+  service-registry:
+    build: ./service-registry
+    container_name: service-registry
+    restart: on-failure
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m"
+    ports:
+      - "8761:8761"
+
+  admin-server:
+    build: ./admin-server
+    container_name: admin-server
+    restart: on-failure
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m"
+    ports:
+      - "1111:1111"
+
+  # ---------------- Business services ----------------
+  auth-service:
+    <<: *java-service
+    build: ./auth-service
+    container_name: auth-service
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/hospital_auth_db?createDatabaseIfNotExist=true
+    depends_on:
+      mysql:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+  doctor-service:
+    <<: *java-service
+    build: ./doctor-service
+    container_name: doctor-service
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/hospital_doctor_db?createDatabaseIfNotExist=true
+    depends_on:
+      mysql:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+  appointment-service:
+    <<: *java-service
+    build: ./appointment-service
+    container_name: appointment-service
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/hospital_appointment_db?createDatabaseIfNotExist=true
+    depends_on:
+      mysql:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+  api-gateway:
+    <<: *java-service
+    build: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - service-registry
+
+  # ---------------- Frontend ----------------
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    restart: on-failure
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
 
 volumes:
   hospital-mysql-data:
