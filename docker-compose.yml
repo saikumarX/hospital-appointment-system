@@ -1,0 +1,25 @@
+# Starts MySQL and Zipkin with one command:   docker compose up -d
+# Stop them:                                   docker compose down
+#
+# If MySQL is already installed on your laptop (port 3306), remove the "mysql" service below
+# and set DB_USERNAME / DB_PASSWORD (or edit application.yml) to your own MySQL login.
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: hospital-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3306:3306"
+    volumes:
+      - hospital-mysql-data:/var/lib/mysql
+
+  zipkin:
+    image: openzipkin/zipkin
+    container_name: hospital-zipkin
+    ports:
+      - "9411:9411"
+
+volumes:
+  hospital-mysql-data:
